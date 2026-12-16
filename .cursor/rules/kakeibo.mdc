@@ -13,9 +13,12 @@ globs:
 
 ## Scope
 
-- Build and maintain **MoneyForward ME CSV ingestion, combining, marking, and
-  month x person expense aggregation** only.
+- Build and maintain **MoneyForward ME CSV ingestion, combining, marking,
+  month x person expense aggregation, and the income-and-expense dashboard
+  plus monthly review list**.
 - Do not add budgeting advice, spending predictions, or investment logic.
+  A user-entered monthly budget may only be compared with actual spending
+  (80% and over). Do not suggest cuts or forecast later months.
 - Keep this tool independent from the Parcel demo (`src/index3.js`) and the
   US market news tool (`src/news/**`).
 
@@ -41,9 +44,14 @@ globs:
   `ledgerCsv.js`) must stay framework-agnostic plain JS (no `fs`, no DOM) so
   it can run unchanged in both the Node CLI and the browser bundle.
 - `ledgerCsv.js` is this tool's own round-trippable export format (carries
-  marks alongside transaction data). Keep `buildLedgerCsv`/`parseLedgerCsv`
-  in sync with each other and with `LEDGER_HEADER` — a browser reload must be
-  able to fully restore state from a previously downloaded ledger CSV alone.
+  marks, and review status/memo, alongside transaction data). Keep
+  `buildLedgerCsv`/`parseLedgerCsv` in sync with each other and with
+  `LEDGER_HEADER` — a browser reload must be able to fully restore state from
+  a previously downloaded ledger CSV alone.
+- Review columns (`確認ステータス`, `確認メモ`, `行種別`) are optional.
+  `isLedgerCsvHeader` must keep accepting the original 12-column header.
+  Rows with `行種別` = `見直し` are virtual review records (a frequent-group
+  status, or a missing regular income), not transactions.
 - Transaction identity is the MoneyForward `ID` column; dedupe, mark
   persistence, and memo-edit persistence must always key off of it. The ID
   is intentionally never rendered as a visible ledger table column, but it
@@ -54,10 +62,15 @@ globs:
   reimport (both via the ledger CSV round-trip and via `memoOverrides.js`
   for the "reload the same raw MoneyForward CSV" case, which has no other
   way to remember an edit).
-- Expense aggregation must exclude: income rows (amount >= 0), transfers
-  (`振替` = 1), and rows excluded from MoneyForward's own calculation
-  (`計算対象` = 0). Keep this logic centralized in
-  `aggregate.js#isExpenseEligible`.
+- The month x person expense table uses `aggregate.js#isExpenseEligible`
+  only: calc target, not a transfer, amount < 0. Keep that helper as the
+  single definition of an expense row.
+- `isIncomeEligible` is the income gate: calc target, not a transfer,
+  amount > 0. Dashboard totals, burden share, and review candidates include
+  both gates. Transfers and `計算対象` = 0 stay out of both, so a movement
+  between accounts cannot inflate income.
+- `PERSON_EXCLUDED` drops a row from every expense total, every income total,
+  the dashboard, and the review list.
 - The mark value set is `PERSON_ME` / `PERSON_SPOUSE` / `PERSON_SHARED` /
   `PERSON_EXCLUDED` (`MARK_KEYS` in `aggregate.js`). `PERSON_EXCLUDED`
   ("除外") is a manual override for money-movement-only transactions

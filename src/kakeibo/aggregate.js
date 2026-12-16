@@ -44,9 +44,21 @@ export const PERSON_LABEL_TO_KEY = {
  * - it's included in MoneyForward's own calculation (計算対象 = 1)
  * - it isn't an internal transfer between the user's own accounts (振替 = 0)
  * - the amount is negative (an outflow, not income)
+ *
+ * The month x person expense table keeps using this gate alone.
+ * Dashboard totals and the review list also count income via `isIncomeEligible`.
  */
 export function isExpenseEligible(tx) {
   return tx.isCalcTarget && !tx.isTransfer && tx.amount < 0;
+}
+
+/**
+ * A transaction counts toward income totals when it is a calc target,
+ * not a transfer, and the amount is positive. Transfers and 計算対象 = 0
+ * stay out so a money-movement pair cannot inflate income.
+ */
+export function isIncomeEligible(tx) {
+  return tx.isCalcTarget && !tx.isTransfer && tx.amount > 0;
 }
 
 /**

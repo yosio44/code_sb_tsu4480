@@ -41,11 +41,11 @@ A separate **Node CLI** fetches US stock market news via the Finnhub API. It is 
 
 ## Kakeibo (household budget) tool
 
-A separate **browser tool + Node CLI** for combining MoneyForward ME "収入・支出詳細" CSV exports into one ledger, letting the user manually mark each transaction as belonging to themselves/spouse/shared/excluded (excluded = money-movement-only transactions, e.g. a bank transfer, that should be dropped from all totals), and aggregating expenses by month and person. It is independent of the Parcel demo and the news tool.
+A separate **browser tool + Node CLI** for combining MoneyForward ME "収入・支出詳細" CSV exports into one ledger, letting the user manually mark each transaction as belonging to themselves/spouse/shared/excluded (excluded = money-movement-only transactions, e.g. a bank transfer, that should be dropped from all totals), aggregating expenses by month and person, and reviewing both expenses and income on a monthly dashboard and candidate list. It is independent of the Parcel demo and the news tool.
 
 - Browser entry: `kakeibo.html` → `src/kakeibo/kakeiboApp.js` (run via `npm run kakeibo`, serves on port 1235). All CSV parsing/marking/aggregation happens client-side; nothing is sent to a server.
-- Core modules (framework-agnostic, shared by browser + CLI): `src/kakeibo/csv.js`, `parseMoneyForwardCsv.js`, `combineTransactions.js`, `aggregate.js`, `ledgerCsv.js` (read/write the tool's own "全データCSV" export format, which round-trips both transactions and marks)
-- CLI entry point: `node tools/kakeibo/cli.js` (`combine` and `summarize` subcommands) for users who prefer a spreadsheet workflow
+- Core modules (framework-agnostic, shared by browser + CLI): `src/kakeibo/csv.js`, `parseMoneyForwardCsv.js`, `combineTransactions.js`, `aggregate.js`, `ledgerCsv.js` (read/write the tool's own "全データCSV" export format, which round-trips transactions, marks, and review status), `dashboard.js`, `reviewCandidates.js`
+- CLI entry point: `node tools/kakeibo/cli.js` (`combine`, `summarize`, and `review` subcommands) for users who prefer a spreadsheet workflow
 - Human docs: `docs/kakeibo.md`
 - Agent rules: `.cursor/rules/kakeibo.mdc`
 - Tests: `test/kakeibo/kakeibo.test.js` (run via `npm test`), using only fabricated sample data
@@ -58,7 +58,7 @@ A separate **browser tool + Node CLI** for combining MoneyForward ME "収入・�
 
 ### Scope limits
 
-- Combine, mark, and aggregate expenses only — no budgeting advice, spending predictions, or investment logic
+- Combine, mark, and aggregate expenses and income for the dashboard and the monthly review list. The month × person table stays an expense summary. No budgeting advice, spending predictions, or investment logic. User-entered monthly budgets only flag when spending has reached 80% or gone over.
 - Keep separate from `src/index3.js` and `src/news/**` unless explicitly requested otherwise
 
 ## Receipts OCR tool
