@@ -6,6 +6,7 @@ import { parseMoneyForwardCsv } from "../../src/kakeibo/parseMoneyForwardCsv.js"
 import { combineTransactions } from "../../src/kakeibo/combineTransactions.js";
 import { summarizeByMonthAndPerson } from "../../src/kakeibo/aggregate.js";
 import { buildLedgerCsv, parseLedgerCsv } from "../../src/kakeibo/ledgerCsv.js";
+import { buildReview, normalizeReviewSettings } from "../../src/kakeibo/reviewCandidates.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -17,6 +18,15 @@ function parseArgs(argv) {
     if (arg === "--input-dir" || arg === "-i") options.inputDir = rest[++i];
     else if (arg === "--out" || arg === "-o") options.out = rest[++i];
     else if (arg === "--marks" || arg === "-m") options.marksFile = rest[++i];
+    else if (arg === "--month") options.month = rest[++i];
+    else if (arg === "--large") options.large = rest[++i];
+    else if (arg === "--frequent-count") options.frequentCount = rest[++i];
+    else if (arg === "--frequent-amount") options.frequentAmount = rest[++i];
+    else if (arg === "--recurring-min") options.recurringMin = rest[++i];
+    else if (arg === "--recurring-window") options.recurringWindow = rest[++i];
+    else if (arg === "--tolerance") options.tolerance = rest[++i];
+    else if (arg === "--spike") options.spike = rest[++i];
+    else if (arg === "--transfer-days") options.transferDays = rest[++i];
     else if (arg === "--help" || arg === "-h") options.help = true;
   }
   return options;
@@ -34,17 +44,31 @@ Commands:
               in as 夫/妻/共通/除外) and print a month x person expense summary
               as JSON. "除外" (e.g. an account transfer MoneyForward didn't
               flag as 振替) is dropped from all totals.
+  review      Read a marked ledger CSV and print review candidates for one
+              month as JSON. The same rules as the browser list: non-routine
+              expenses and income, including frequent small spending.
+              Confirmation status is not changed.
 
 Options:
   --input-dir, -i <dir>   Directory containing raw MoneyForward CSV exports
                           (combine only; default: ./data/moneyforward)
   --out, -o <file>        Output CSV path (combine only; default: stdout)
-  --marks, -m <file>      Marked ledger CSV path (summarize only, required)
+  --marks, -m <file>      Marked ledger CSV path (summarize and review, required)
+  --month YYYY-MM         Month to review (review only, required)
+  --large <yen>           Large one-off threshold (review, default 5000)
+  --frequent-count <n>    Frequent-visit count (review, default 5)
+  --frequent-amount <yen> Frequent monthly total (review, default 3000)
+  --recurring-min <n>     Months inside the window that count as routine
+  --recurring-window <n>  How many recent months to inspect
+  --tolerance <ratio>     Amount similarity ratio (default 0.1)
+  --spike <multiple>      Category spike multiple (default 1.5)
+  --transfer-days <n>     Days around an income to look for a matching expense
   --help, -h              Show this help
 
 Examples:
   node tools/kakeibo/cli.js combine --input-dir ./data/moneyforward --out ./data/kakeibo-ledger.csv
   node tools/kakeibo/cli.js summarize --marks ./data/kakeibo-ledger.csv
+  node tools/kakeibo/cli.js review --marks ./data/kakeibo-ledger.csv --month 2026-01
 `);
 }
 
@@ -102,6 +126,29 @@ function runSummarize(options) {
   console.log(JSON.stringify(summary, null, 2));
 }
 
+function runReview(options) {
+  if (!options.marksFile) {
+    throw new Error("--marks <file> is required for the review command");
+  }
+  if (!options.month || !/^\d{4}-\d{2}$/.test(options.month)) {
+    throw new Error("--month YYYY-MM is required for the review command");
+  }
+  const text = readFileSync(resolve(options.marksFile), "utf8");
+  const { transactions, marks } = parseLedgerCsv(text);
+  const settings = normalizeReviewSettings({
+    largeExpenseThreshold: options.large,
+    frequentCountThreshold: options.frequentCount,
+    frequentAmountThreshold: options.frequentAmount,
+    recurringMinMonths: options.recurringMin,
+    recurringWindowMonths: options.recurringWindow,
+    amountTolerance: options.tolerance,
+    categorySpikeRatio: options.spike,
+    transferDayWindow: options.transferDays,
+  });
+  const review = buildReview(transactions, marks, options.month, settings);
+  console.log(JSON.stringify(review, null, 2));
+}
+
 async function main() {
   const options = parseArgs(process.argv.slice(2));
 
@@ -114,6 +161,8 @@ async function main() {
     runCombine(options);
   } else if (options.command === "summarize") {
     runSummarize(options);
+  } else if (options.command === "review") {
+    runReview(options);
   } else {
     console.error(`Unknown command: ${options.command}`);
     printHelp();

@@ -13,7 +13,7 @@
         <h1>家計簿 集計ツール</h1>
         <p class="subtitle">
           MoneyForward ME からエクスポートした「収入・支出詳細」CSVを読み込み、明細ごとに負担者（夫 / 妻 /
-          共通 / 除外）をマークして、月別の出費集計を作成します。「除外」は銀行振り込みなど口座間の資金移動だけで、集計対象にしたくない明細に使います。
+          共通 / 除外）をマークします。出金と入金の月次ダッシュボードと、毎月の見直し候補を、夫と妻の両方について同じ条件で出します。「除外」は口座間の資金移動などで、出金・入金のどちらの集計からも外したい明細に使います。
         </p>
         <p class="privacy-note">
           ※ このページはブラウザ内だけでCSVを処理します。家計簿データは外部へ送信されません。マーク結果はこの端末の
@@ -38,7 +38,7 @@
         <h2>1. CSVを読み込む</h2>
         <p>
           MoneyForward ME の「収入・支出詳細」でエクスポートしたCSVファイルを、月をまたいで複数選択してください（Shift_JIS
-          / CP932 形式のまま読み込めます）。以前この画面で保存した「全データCSV」を選択すると、明細とマークの両方が復元されます（新しい月のCSVと一緒に選んでもOKです）。
+          / CP932 形式のまま読み込めます）。以前この画面で保存した「全データCSV」を選択すると、明細・マーク・確認ステータスが復元されます（新しい月のCSVと一緒に選んでもOKです）。
         </p>
         <label id="dropzone" class="dropzone" for="file-input">
           <p>ここに複数のCSVファイルをドラッグ＆ドロップ</p>
@@ -81,8 +81,20 @@
         </div>
       </section>
 
+      <section id="dashboard-section" class="panel hidden">
+        <h2>3. ダッシュボード</h2>
+        <p class="hint">選択した月の入金・出金・収支と、月ごとの推移、前年同月、負担割合、出金予算の到達状況です。</p>
+        <div id="dashboard-root"></div>
+      </section>
+
+      <section id="review-section" class="panel hidden">
+        <h2>4. 見直し候補</h2>
+        <p class="hint">毎月の固定的な入出金を除き、一緒に確認したい出金・入金を出します。節約の提案や将来の予測はしません。</p>
+        <div id="review-root"></div>
+      </section>
+
       <section id="summary-section" class="panel hidden">
-        <h2>3. 月別集計</h2>
+        <h2>5. 月別の出金集計</h2>
         <div id="summary-table-container"></div>
       </section>
 

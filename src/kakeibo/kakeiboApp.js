@@ -15,9 +15,16 @@ import {
   MARK_KEYS,
   PERSON_LABELS_JA,
 } from "./aggregate.js";
+import { buildDashboard } from "./dashboard.js";
+import { buildReview, normalizeReviewSettings, REVIEW_STATUS } from "./reviewCandidates.js";
+import { renderDashboard } from "./dashboardView.js";
+import { renderReview } from "./reviewView.js";
 
 const MARKS_STORAGE_KEY = "kakeibo:marks:v1";
 const MEMO_OVERRIDES_STORAGE_KEY = "kakeibo:memoOverrides:v1";
+const REVIEWS_STORAGE_KEY = "kakeibo:reviews:v1";
+const BUDGETS_STORAGE_KEY = "kakeibo:budgets:v1";
+const REVIEW_SETTINGS_STORAGE_KEY = "kakeibo:reviewSettings:v1";
 const PERSON_ORDER = [PERSON_ME, PERSON_SPOUSE, PERSON_SHARED];
 
 const yen = (n) => `¥${Math.round(n).toLocaleString("ja-JP")}`;
@@ -27,6 +34,11 @@ const state = {
   transactionsById: /** @type {Map<string, object>} */ (new Map()),
   marks: /** @type {Record<string, string>} */ ({}),
   memoOverrides: /** @type {Record<string, string>} */ ({}),
+  reviews: /** @type {Record<string, {status: string, memo: string}>} */ ({}),
+  budgets: { categories: {}, persons: {} },
+  reviewSettings: normalizeReviewSettings({}),
+  viewMonth: "",
+  dashboardScope: "all",
   filters: { month: "", person: "" },
 };
 
@@ -57,6 +69,34 @@ function saveMemoOverrides() {
   localStorage.setItem(MEMO_OVERRIDES_STORAGE_KEY, JSON.stringify(state.memoOverrides));
 }
 
+function loadReviews() {
+  return loadJson(REVIEWS_STORAGE_KEY);
+}
+
+function saveReviews() {
+  localStorage.setItem(REVIEWS_STORAGE_KEY, JSON.stringify(state.reviews));
+}
+
+function loadBudgets() {
+  const data = loadJson(BUDGETS_STORAGE_KEY);
+  return {
+    categories: data.categories && typeof data.categories === "object" ? data.categories : {},
+    persons: data.persons && typeof data.persons === "object" ? data.persons : {},
+  };
+}
+
+function saveBudgets() {
+  localStorage.setItem(BUDGETS_STORAGE_KEY, JSON.stringify(state.budgets));
+}
+
+function loadReviewSettings() {
+  return normalizeReviewSettings(loadJson(REVIEW_SETTINGS_STORAGE_KEY));
+}
+
+function saveReviewSettings() {
+  localStorage.setItem(REVIEW_SETTINGS_STORAGE_KEY, JSON.stringify(state.reviewSettings));
+}
+
 function setMark(id, person) {
   if (person) {
     state.marks[id] = person;
@@ -65,6 +105,8 @@ function setMark(id, person) {
   }
   saveMarks();
   renderSummary();
+  renderDashboardView();
+  renderReviewView();
   // Re-sync the ledger table with the "負担者で絞り込み" filter (e.g. a row
   // marked while filtered to "未設定" should drop out of that view).
   if (state.filters.person) {
@@ -90,10 +132,10 @@ function setMemo(id, text) {
 function parseAnyCsv(text, sourceLabel) {
   const [header] = parseCsvRows(text.replace(/^\uFEFF/, ""));
   if (isLedgerCsvHeader(header)) {
-    const { transactions, marks } = parseLedgerCsv(text, sourceLabel);
-    return { transactions, marks, isLedger: true };
+    const { transactions, marks, reviews } = parseLedgerCsv(text, sourceLabel);
+    return { transactions, marks, reviews, isLedger: true };
   }
-  return { transactions: parseMoneyForwardCsv(text, sourceLabel), marks: {}, isLedger: false };
+  return { transactions: parseMoneyForwardCsv(text, sourceLabel), marks: {}, reviews: {}, isLedger: false };
 }
 
 /**
@@ -157,11 +199,16 @@ async function handleFiles(fileList) {
     // any) take precedence over locally cached values, restoring exactly
     // what was exported without needing a separate JSON import.
     let restoredMarkCount = 0;
+    let restoredReviewCount = 0;
     let memoOverridesChanged = false;
-    for (const { marks, transactions: srcTxs, isLedger } of parsed) {
+    for (const { marks, reviews, transactions: srcTxs, isLedger } of parsed) {
       for (const [id, person] of Object.entries(marks)) {
         state.marks[id] = person;
         restoredMarkCount++;
+      }
+      for (const [id, record] of Object.entries(reviews || {})) {
+        state.reviews[id] = record;
+        restoredReviewCount++;
       }
       if (isLedger) {
         for (const tx of srcTxs) {
@@ -171,6 +218,7 @@ async function handleFiles(fileList) {
       }
     }
     if (restoredMarkCount > 0) saveMarks();
+    if (restoredReviewCount > 0) saveReviews();
 
     // Apply persisted memo edits on top (covers both a raw MoneyForward
     // reload restoring prior edits, and re-applying a ledger's own memos
@@ -182,17 +230,22 @@ async function handleFiles(fileList) {
     statusEl.textContent = `${files.length}ファイルから${transactions.length}件の明細を読み込みました（対象月: ${months.join(", ")}${
       duplicateCount ? ` / 重複${duplicateCount}件をスキップ` : ""
     }${restoredMarkCount ? ` / 以前のマーク${restoredMarkCount}件を復元` : ""}${
-      skipped ? ` / CSV以外の${skipped}件を無視` : ""
-    }）`;
+      restoredReviewCount ? ` / 確認ステータス${restoredReviewCount}件を復元` : ""
+    }${skipped ? ` / CSV以外の${skipped}件を無視` : ""}）`;
 
     document.getElementById("bulk-section").classList.remove("hidden");
+    document.getElementById("dashboard-section").classList.remove("hidden");
+    document.getElementById("review-section").classList.remove("hidden");
     document.getElementById("summary-section").classList.remove("hidden");
     document.getElementById("ledger-section").classList.remove("hidden");
 
     populateInstitutionOptions();
     populateContentOptions();
     populateMonthFilter(months);
+    ensureViewMonth();
     renderSummary();
+    renderDashboardView();
+    renderReviewView();
     renderLedger();
   } catch (err) {
     statusEl.textContent = `読み込みエラー: ${err.message}`;
@@ -242,6 +295,8 @@ function applyBulkMark(field, value, person, overwrite) {
   }
   saveMarks();
   renderSummary();
+  renderDashboardView();
+  renderReviewView();
   renderLedger();
   return applied;
 }
@@ -293,8 +348,9 @@ function renderSummary() {
       <tbody>${rows}${totalRow}</tbody>
     </table>
     <p class="hint">
-      振替・計算対象外・収入の明細は集計から自動的に除外しています（除外件数: ${summary.excludedCount}件）。${manualExcludedHint}
-      「未設定」列はまだマークしていない支出です（${summary.unmarked.count}件 / ${yen(summary.unmarked.amount)}）。
+      この表は出金だけです。入金・収支・負担割合はダッシュボード、確認したい明細は見直し候補です。
+      振替・計算対象外・入金は出金集計に含めていません（対象外の件数: ${summary.excludedCount}件）。${manualExcludedHint}
+      「未設定」列はまだマークしていない出金です（${summary.unmarked.count}件 / ${yen(summary.unmarked.amount)}）。
     </p>
   `;
 }
@@ -451,12 +507,18 @@ async function importMarksAndMemos(file) {
 
     const [header] = parseCsvRows(text.replace(/^\uFEFF/, ""));
     if (isLedgerCsvHeader(header)) {
-      const { marks, transactions: srcTxs } = parseLedgerCsv(text);
+      const { marks, reviews, transactions: srcTxs } = parseLedgerCsv(text);
       incoming = marks;
       for (const tx of srcTxs) {
         state.memoOverrides[tx.id] = tx.memo;
         importedMemoCount++;
       }
+      let restoredReviewCount = 0;
+      for (const [id, record] of Object.entries(reviews || {})) {
+        state.reviews[id] = record;
+        restoredReviewCount++;
+      }
+      if (restoredReviewCount > 0) saveReviews();
       applyMemoOverrides(state.transactions, state.memoOverrides);
       saveMemoOverrides();
     } else {
@@ -471,6 +533,8 @@ async function importMarksAndMemos(file) {
     Object.assign(state.marks, Object.fromEntries(validEntries));
     saveMarks();
     renderSummary();
+    renderDashboardView();
+    renderReviewView();
     renderLedger();
 
     statusEl.classList.remove("error");
@@ -486,7 +550,94 @@ async function importMarksAndMemos(file) {
 }
 
 function exportLedgerCsv() {
-  downloadFile("kakeibo-ledger.csv", buildLedgerCsv(state.transactions, state.marks), "text/csv");
+  downloadFile("kakeibo-ledger.csv", buildLedgerCsv(state.transactions, state.marks, state.reviews), "text/csv");
+}
+
+function allMonths() {
+  return [...new Set(state.transactions.map((tx) => tx.month))].sort();
+}
+
+function ensureViewMonth() {
+  const months = allMonths();
+  if (!months.includes(state.viewMonth)) state.viewMonth = months[months.length - 1] || "";
+}
+
+function categoryNames() {
+  return [...new Set(state.transactions.map((tx) => tx.majorCategory).filter(Boolean))].sort((a, b) =>
+    a.localeCompare(b, "ja")
+  );
+}
+
+function renderDashboardView() {
+  if (state.transactions.length === 0) return;
+  ensureViewMonth();
+  const model = buildDashboard(state.transactions, state.marks, {
+    scope: state.dashboardScope,
+    month: state.viewMonth,
+    budgets: state.budgets,
+  });
+  renderDashboard(document.getElementById("dashboard-root"), {
+    model,
+    monthOptions: allMonths(),
+    scope: state.dashboardScope,
+    budgets: state.budgets,
+    categoryNames: categoryNames(),
+    onMonthChange: (month) => {
+      state.viewMonth = month;
+      renderDashboardView();
+      renderReviewView();
+    },
+    onScopeChange: (scope) => {
+      state.dashboardScope = scope;
+      renderDashboardView();
+    },
+    onBudgetsChange: (budgets) => {
+      state.budgets = budgets;
+      saveBudgets();
+      renderDashboardView();
+    },
+  });
+}
+
+function renderReviewView() {
+  if (state.transactions.length === 0) return;
+  ensureViewMonth();
+  const review = buildReview(state.transactions, state.marks, state.viewMonth, state.reviewSettings);
+  renderReview(document.getElementById("review-root"), {
+    review,
+    reviews: state.reviews,
+    settings: state.reviewSettings,
+    monthOptions: allMonths(),
+    onMonthChange: (month) => {
+      state.viewMonth = month;
+      renderDashboardView();
+      renderReviewView();
+    },
+    onSettingsChange: (settings) => {
+      state.reviewSettings = normalizeReviewSettings(settings);
+      saveReviewSettings();
+      renderReviewView();
+    },
+    onReviewChange: (id, patch, options = {}) => {
+      const prev = state.reviews[id] || { status: REVIEW_STATUS.UNCHECKED, memo: "" };
+      const next = {
+        status: patch.status || prev.status || REVIEW_STATUS.UNCHECKED,
+        memo: patch.memo != null ? patch.memo : prev.memo,
+      };
+      if ((!next.status || next.status === REVIEW_STATUS.UNCHECKED) && !next.memo) delete state.reviews[id];
+      else state.reviews[id] = next;
+      saveReviews();
+      if (options.render !== false) renderReviewView();
+    },
+    onExclude: (ids) => {
+      for (const id of ids) state.marks[id] = PERSON_EXCLUDED;
+      saveMarks();
+      renderSummary();
+      renderLedger();
+      renderDashboardView();
+      renderReviewView();
+    },
+  });
 }
 
 // ---------- wiring ----------
@@ -531,6 +682,9 @@ function initDropzone() {
 function startApp() {
   state.marks = loadMarks();
   state.memoOverrides = loadMemoOverrides();
+  state.reviews = loadReviews();
+  state.budgets = loadBudgets();
+  state.reviewSettings = loadReviewSettings();
 
   initDropzone();
   document.getElementById("file-input").addEventListener("change", (e) => {
@@ -575,6 +729,8 @@ function startApp() {
       state.marks = {};
       saveMarks();
       renderSummary();
+      renderDashboardView();
+      renderReviewView();
       renderLedger();
     }
   });
